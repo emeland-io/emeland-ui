@@ -425,4 +425,32 @@ export const findings = [
       { key: 'eximpl.emeland.io/detected-at', value: '2026-06-02T08:04:50Z' },
     ],
   },
+  {
+    findingId: 'bb3b1e45-a0aa-45b8-86d9-1591735ee1a7',
+    reference: 'emeland://findingId/bb3b1e45-a0aa-45b8-86d9-1591735ee1a7',
+    displayName: 'kafka-sensor lags behind on deployment.lifecycle',
+    description:
+      'The kafka-sensor consumer group is 4120 messages behind on deployment.lifecycle (threshold 1000). Deployment events reach the model late.',
+    findingType: {
+      findingTypeId: 'd4e5f6a7-b8c9-4d1e-2f3a-4b5c6d7e8f9a',
+      displayName: 'ConsumerLagExceeded',
+    },
+    resources: [
+      {
+        id: '144d2610-dc7a-4952-8da7-3680c15fe41f',
+        displayName: 'kafka-sensor',
+        resourceType: 'Node',
+      },
+      {
+        id: 'ac3d4e5f-6a7b-4c8d-1e2f-3a4b5c6d7e8f',
+        displayName: 'Event Bus',
+        resourceType: 'API',
+      },
+    ],
+    annotations: [
+      { key: 'topic', value: 'deployment.lifecycle' },
+      { key: 'consumer-group', value: 'emeland-kafka-sensor' },
+      { key: 'eximpl.emeland.io/detected-at', value: '2026-06-02T08:12:30Z' },
+    ],
+  },
 ] satisfies FindingViewWire[]

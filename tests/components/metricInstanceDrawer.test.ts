@@ -57,7 +57,15 @@ function seedStores() {
       annotations: {},
     },
   ]
-  useNodesStore().nodes = [{ nodeId: 'n-orders', displayName: 'Sensor System A', annotations: {} }]
+  useNodesStore().nodes = [
+    {
+      nodeId: 'n-orders',
+      displayName: 'Sensor System A',
+      url: 'https://sensor-a.local',
+      subscriptions: [],
+      annotations: {},
+    },
+  ]
 }
 
 function mountDrawer(selectedInstanceId = 'i-orders') {

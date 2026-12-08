@@ -10,7 +10,8 @@
 | `systems.ts`            | System, SystemInstance                         | contexts, orderItems (via SystemInstance.orderItem) |
 | `apis.ts`               | Api, ApiInstance                               | systems                                             |
 | `components.ts`         | Component                                      | systems, apis                                       |
-| `findings.ts`           | FindingType, Finding                           | contexts, systems, metrics, apis, components        |
+| `nodes.ts`              | NodeType, Node                                 | —                                                   |
+| `findings.ts`           | FindingType, Finding                           | contexts, systems, metrics, apis, components, nodes |
 | `capabilities.ts`       | Capability                                     | —                                                   |
 | `capabilityVersions.ts` | CapabilityVersion                              | capabilities                                        |
 | `variants.ts`           | Variant                                        | capabilityVersions, validValues                     |

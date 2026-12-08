@@ -2,10 +2,10 @@
 // spec:        EmergingEnterpriseLandscape-0.1.0-oapi-3.0.3.yaml (v0.1.0)
 // source:      https://gitlab.opendefense.cloud/api/v4/projects/odc%2Femeland%2Fmodelsrv/repository/files/api%2Fopenapi%2FEmergingEnterpriseLandscape-0.1.0-oapi-3.0.3.yaml/raw?ref=main
 // spec page:   https://gitlab.opendefense.cloud/odc/emeland/modelsrv/-/blob/main/api/openapi/EmergingEnterpriseLandscape-0.1.0-oapi-3.0.3.yaml
-// blob sha:    b32a30e6d95d2372253465d32dea579550106af6
-// spec commit: af516d3ca7211f2ed09af0568cc24be862e8ab5b (2026-11-17T12:02:42Z)
-//              Carry group members through the wire converters (refs #226)
-// commit url:  https://gitlab.opendefense.cloud/odc/emeland/modelsrv/-/commit/af516d3ca7211f2ed09af0568cc24be862e8ab5b
+// blob sha:    23fe304df6db59de20eaa23074a6bf71ca101958
+// spec commit: a7745dcc9c3a3ad98722565e3ac66a266c46328c (2026-12-01T11:14:39Z)
+//              Carry Identity and Group org unit refs on the wire
+// commit url:  https://gitlab.opendefense.cloud/odc/emeland/modelsrv/-/commit/a7745dcc9c3a3ad98722565e3ac66a266c46328c
 // regenerate:  npm run api:gen
 
 export type {

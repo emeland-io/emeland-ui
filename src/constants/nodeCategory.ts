@@ -6,7 +6,6 @@ import type { Node } from '@/types/node'
  * TODO: A property in the backend that will later add an explicit `category`
  * field to the node. Once it's available, the color mapping logic will be updated.
  *
- * Until then we only pattern-match the display name
  */
 
 export type NodeCategory = 'Sensor' | 'Filter' | 'Injector' | 'External'
@@ -19,13 +18,13 @@ const CATEGORY_PATTERNS: [RegExp, NodeCategory][] = [
 ]
 
 const CATEGORY_COLORS: Record<NodeCategory, string> = {
-  Sensor: 'bg-node-sensor/10 text-node-sensor',
-  Filter: 'bg-node-filter/10 text-node-filter',
-  Injector: 'bg-node-injector/10 text-node-injector',
-  External: 'bg-node-external/10 text-node-external',
+  Sensor: 'bg-node-sensor/15 text-node-sensor',
+  Filter: 'bg-node-filter/15 text-node-filter',
+  Injector: 'bg-node-injector/15 text-node-injector',
+  External: 'bg-node-external/15 text-node-external',
 }
 
-export const DEFAULT_CATEGORY_COLOR = 'bg-bg-2 text-text-3'
+export const DEFAULT_CATEGORY_COLOR = 'bg-bg-2 text-text-2'
 
 export function categoryFromName(name?: string | null): NodeCategory | null {
   if (!name) return null
@@ -33,12 +32,21 @@ export function categoryFromName(name?: string | null): NodeCategory | null {
   return null
 }
 
+/** First category any of the given names yields, in order (type name before node name). */
+export function categoryFromNames(...names: (string | null | undefined)[]): NodeCategory | null {
+  for (const name of names) {
+    const cat = categoryFromName(name)
+    if (cat) return cat
+  }
+  return null
+}
+
 export function resolveNodeCategory(node: Node): NodeCategory | null {
-  // HINT: derive from the type's display name via regex for now
+  // HINT: derive from the type's display name via regex, else the node's own name
   //
   // TODO: prefer an explicit node.category (or similiar) once the backend
   // provides it, the regex then becomes a fallback only
-  return categoryFromName(node.nodeType?.displayName)
+  return categoryFromNames(node.nodeType?.displayName, node.displayName)
 }
 
 export function categoryColor(category: NodeCategory | null): string {
@@ -51,4 +59,9 @@ export function categoryColorForNode(node: Node): string {
 
 export function categoryColorForName(name?: string | null): string {
   return categoryColor(categoryFromName(name))
+}
+
+/** Color for a graph card that knows the type name and the node name but not the Node. */
+export function categoryColorForNames(...names: (string | null | undefined)[]): string {
+  return categoryColor(categoryFromNames(...names))
 }
