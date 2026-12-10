@@ -79,7 +79,9 @@ node-audit:
     - !reference [.skip-schedule, rules]
     - !reference [.test-policy, rules]
 
+# Informational only — npm outdated exits 1 when any dep has a newer release.
 node-outdated:
+  allow_failure: true
   rules:
     - !reference [.skip-schedule, rules]
     - if: $CI_COMMIT_REF_NAME =~ $PROD_REF
