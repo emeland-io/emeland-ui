@@ -14,9 +14,9 @@ stages:
   - release
   - security
 
-default:
-  tags:
-    - emeland
+# default:
+#   tags:
+#     - emeland
 
 variables:
   SECRET_DETECTION_ENABLED: 'true'
