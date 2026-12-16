@@ -1,4 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>opendefensecloud/renovate-config"]
+  "extends": [
+    "local>odc/emeland/renovate-runner"
+  ]
 }
