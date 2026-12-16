@@ -9,5 +9,7 @@ export interface Node {
   displayName: string
   description?: string
   nodeType?: NodeTypeRef
+  url: string
+  subscriptions: string[]
   annotations: Annotations
 }

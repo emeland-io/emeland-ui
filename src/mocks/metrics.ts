@@ -9,8 +9,8 @@
  * kubelet, the Kafka exporter, Kong and blackbox exporters.
  *
  * Subjects reference resources from other mock files:
- *   Nodes (nodes.ts):            Sensor System A           b1c2d3e4-f5a6-4b7c-8d9e-1f2a3b4c5d6e
- *                                Sensor System B           c2d3e4f5-a6b7-4c8d-9e1f-2a3b4c5d6e7f
+ *   Nodes (nodes.ts):            k8s-sensor                b1c2d3e4-f5a6-4b7c-8d9e-1f2a3b4c5d6e
+ *                                prometheus-sensor         c2d3e4f5-a6b7-4c8d-9e1f-2a3b4c5d6e7f
  *   SystemInstance (systems.ts): Application (ber-prod)     e8b9c1d2-3f4a-4b5c-6d7e-8f9a1b2c3d4e
  *   API (api.ts):                Event Bus                 ac3d4e5f-6a7b-4c8d-1e2f-3a4b5c6d7e8f
  *                                Public Gateway            ad4e5f6a-7b8c-4d9e-1f2a-3b4c5d6e7f8a
@@ -99,9 +99,9 @@ const mv = (n: number) =>
 const th = (n: number) =>
   `c3c3c3c3-${String(n).padStart(4, '0')}-4000-8000-${String(n).padStart(12, '0')}`
 
-/** Node from mocks/nodes.ts — Sensor System A (scan mode) */
+/** Node from mocks/nodes.ts — k8s-sensor */
 const SENSOR_A = 'b1c2d3e4-f5a6-4b7c-8d9e-1f2a3b4c5d6e'
-/** Node from mocks/nodes.ts — Sensor System B (subscribes to Kafka) */
+/** Node from mocks/nodes.ts — prometheus-sensor */
 const SENSOR_B = 'c2d3e4f5-a6b7-4c8d-9e1f-2a3b4c5d6e7f'
 /** SystemInstance from mocks/systems.ts — Application (ber-prod) */
 const APP_PROD_EU = 'e8b9c1d2-3f4a-4b5c-6d7e-8f9a1b2c3d4e'
@@ -265,21 +265,21 @@ export const metricInstances = [
   // --- latency
   {
     metricInstanceId: MI.sensorALatency,
-    displayName: 'Event delivery latency of Sensor System A',
-    description: 'Sensor System A scans its source every 30 seconds, so delivery takes longer.',
+    displayName: 'Event delivery latency of k8s-sensor (ber-prod)',
+    description: 'The sensor resyncs the whole cluster every 30 seconds, so delivery takes longer.',
     metricRef: { metricId: M.eventDeliveryLatency },
     subject: { resourceId: SENSOR_A, resourceType: 'Node' },
     annotations: promql(
-      'histogram_quantile(0.95, sum by (le) (rate(eximpl_sensor_event_delivery_seconds_bucket{cluster="ber-prod",sensor="sensor-system-a"}[5m]))) * 1000',
+      'histogram_quantile(0.95, sum by (le) (rate(eximpl_sensor_event_delivery_seconds_bucket{cluster="ber-prod",sensor="k8s-sensor"}[5m]))) * 1000',
     ),
   },
   {
     metricInstanceId: MI.sensorBLatency,
-    displayName: 'Event delivery latency of Sensor System B',
+    displayName: 'Event delivery latency of prometheus-sensor (ber-prod)',
     metricRef: { metricId: M.eventDeliveryLatency },
     subject: { resourceId: SENSOR_B, resourceType: 'Node' },
     annotations: promql(
-      'histogram_quantile(0.95, sum by (le) (rate(eximpl_sensor_event_delivery_seconds_bucket{cluster="ber-prod",sensor="sensor-system-b"}[5m]))) * 1000',
+      'histogram_quantile(0.95, sum by (le) (rate(eximpl_sensor_event_delivery_seconds_bucket{cluster="ber-prod",sensor="prometheus-sensor"}[5m]))) * 1000',
     ),
   },
   {
