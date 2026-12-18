@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useSystemStore } from '@/stores/systems'
 import { useFindingsStore } from '@/stores/findings'
 import { buildOfferingGraph } from '@/graph/offeringGraph'
@@ -26,6 +26,7 @@ const props = withDefaults(
     showFulfillment?: boolean
     showControls?: boolean
     matchIds?: Set<string>
+    showLegend?: boolean
   }>(),
   {
     selectedCapabilityId: '',
@@ -33,6 +34,7 @@ const props = withDefaults(
     showFulfillment: true,
     showControls: true,
     matchIds: () => new Set<string>(),
+    showLegend: false,
   },
 )
 
@@ -40,6 +42,7 @@ const emit = defineEmits<{
   'select-capability': [id: string]
   'select-order': [id: string]
   'open-system': [id: string]
+  'update:showLegend': [visible: boolean]
 }>()
 
 const systemStore = useSystemStore()
@@ -75,7 +78,8 @@ const legendColumns = computed<LegendItem[][]>(() => {
   if (props.showFulfillment) nodes.push({ swatch: INSTANCE_PENTAGON, label: 'instance' })
 
   const edges: LegendItem[] = [{ swatch: { shape: 'arrow', dashed: true }, label: 'ordered in' }]
-  if (props.showFulfillment) edges.push({ swatch: { shape: 'arrow' }, label: 'fulfilled by' })
+  if (props.showFulfillment)
+    edges.push({ swatch: { shape: 'arrow', dashed: true }, label: 'fulfilled by' })
 
   return [nodes, edges]
 })
@@ -90,16 +94,30 @@ function onNodeClick({ id, kind }: GraphNodeClick) {
     if (inst?.system && systemStore.systemMap.has(inst.system)) emit('open-system', inst.system)
   }
 }
+const shell = ref<InstanceType<typeof GraphPaneShell> | null>(null)
+
+defineExpose({
+  fit: () => shell.value?.fit(),
+  focusSelected: () => shell.value?.focusSelected(),
+  focusNode: (id: string) => shell.value?.focusNode(id),
+  followNode: (id: string) => shell.value?.followNode(id),
+  focusMatches: () => shell.value?.focusMatches(),
+  zoomIn: () => shell.value?.zoomIn(),
+  zoomOut: () => shell.value?.zoomOut(),
+})
 </script>
 
 <template>
   <GraphPaneShell
+    ref="shell"
     :show-controls="showControls"
     :match-ids="matchIds"
     :nodes="graphModel.nodes"
     :edges="graphModel.edges"
     :selected-id="selectedId"
     :legend-columns="legendColumns"
+    :show-legend="showLegend"
+    @update:show-legend="emit('update:showLegend', $event)"
     @node-click="onNodeClick"
   />
 </template>

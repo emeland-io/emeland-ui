@@ -28,6 +28,7 @@ const emit = defineEmits<{
       label="System"
       :items="systems"
       :active="activeSystems"
+      :visible-limit="5"
       @toggle="(id) => emit('toggle-system', id)"
     />
   </FilterToolbar>

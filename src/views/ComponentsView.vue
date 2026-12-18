@@ -324,6 +324,7 @@ onMounted(async () => {
             </template>
             <ComponentGraphPane
               ref="graphPane"
+              v-model:show-legend="graphPanel.legendVisible"
               :match-ids="new Set([...matchIds].map((id) => prefixedId('component', id)))"
               :components="chipFilteredComponents"
               :selected-id="selectedId"

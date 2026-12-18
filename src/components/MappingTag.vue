@@ -15,7 +15,7 @@ defineProps<{ state?: MappingState }>()
   <span
     v-if="state"
     class="shrink-0 rounded px-1.5 py-0.5 font-mono text-meta"
-    :class="state === 'unmapped' ? 'bg-warning/10 text-warning' : 'bg-error/10 text-error'"
+    :class="state === 'unmapped' ? 'bg-warning/25 text-warning' : 'bg-error/20 text-error'"
     :title="
       state === 'unmapped'
         ? 'Not mapped to a parent resource'

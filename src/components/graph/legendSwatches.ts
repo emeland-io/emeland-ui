@@ -18,6 +18,21 @@ export const INSTANCE_PENTAGON: LegendSwatch = {
   fill: 'var(--color-bg-3)',
 }
 
+export const NODE_CARD: LegendSwatch = {
+  shape: 'rect',
+  rx: 2,
+  fill: 'var(--color-bg-1)',
+  stroke: 'var(--color-border-2)',
+}
+
+export const NODE_CARD_SILENT: LegendSwatch = {
+  shape: 'rect',
+  rx: 2,
+  fill: 'var(--color-bg-1)',
+  stroke: 'var(--color-border-2)',
+  dash: '2.5 2',
+}
+
 export const UNMAPPED_RECT: LegendSwatch = {
   shape: 'rect',
   fill: 'none',

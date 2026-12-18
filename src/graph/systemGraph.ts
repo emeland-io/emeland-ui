@@ -39,5 +39,5 @@ export function buildSystemGraph({
     (s) => s.parent,
   )
 
-  return layoutDag({ nodes, edges, direction: 'LR' })
+  return layoutDag({ nodes, edges, direction: 'LR', nodeSep: 12, rankSep: 80 })
 }

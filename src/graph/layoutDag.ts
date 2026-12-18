@@ -37,6 +37,7 @@ const EDGE_WEIGHT: Record<GraphEdgeKind, number> = {
   communicates: 2,
   provides: 2,
   consumes: 1,
+  subscribes: 2,
   default: 1,
 }
 
@@ -49,17 +50,23 @@ const SIZE: Record<GraphNodeKind, { width: number; height: number }> = {
   'context-node': { width: 208, height: 60 },
   capability: { width: 256, height: 46 },
   order: { width: 180, height: 78 },
+  node: { width: 272, height: 68 },
 }
+
+/** Defaults tuned for LR “architecture” graphs (pipeline reads left → right). */
+export const DAG_DEFAULT_NODE_SEP = 72
+export const DAG_DEFAULT_RANK_SEP = 240
+export const DAG_DEFAULT_EDGE_SEP = 36
 
 export function layoutDag(input: LayoutDagInput): GraphModel {
   const g = new dagre.graphlib.Graph()
   g.setGraph({
     rankdir: input.direction ?? 'LR',
-    nodesep: input.nodeSep ?? 72,
-    ranksep: input.rankSep ?? 130,
-    edgesep: input.edgeSep ?? 28,
-    marginx: 16,
-    marginy: 16,
+    nodesep: input.nodeSep ?? DAG_DEFAULT_NODE_SEP,
+    ranksep: input.rankSep ?? DAG_DEFAULT_RANK_SEP,
+    edgesep: input.edgeSep ?? DAG_DEFAULT_EDGE_SEP,
+    marginx: 24,
+    marginy: 24,
     acyclicer: 'greedy',
   })
   g.setDefaultEdgeLabel(() => ({}))
@@ -92,6 +99,68 @@ export function layoutDag(input: LayoutDagInput): GraphModel {
   })
 
   return { nodes, edges: [...input.edges] }
+}
+
+/**
+ * Reflow edge-less nodes into a multi-column grid so the landscape reads wide
+ * (architecture board) instead of one tall stack. Connected subgraph keeps
+ * its dagre positions; isolates sit in a lane to the right (or fill the
+ * canvas when nothing is connected).
+ */
+export function spreadIsolateColumns(
+  model: GraphModel,
+  opts: { maxRows?: number; colGap?: number; rowGap?: number; laneGap?: number } = {},
+): GraphModel {
+  const maxRows = opts.maxRows ?? 4
+  const colGap = opts.colGap ?? 48
+  const rowGap = opts.rowGap ?? 28
+  const laneGap = opts.laneGap ?? 96
+
+  const linked = new Set<string>()
+  for (const e of model.edges) {
+    linked.add(e.source)
+    linked.add(e.target)
+  }
+
+  const isolates = model.nodes.filter((n) => !linked.has(n.id))
+  if (isolates.length === 0) return model
+
+  const connected = model.nodes.filter((n) => linked.has(n.id))
+  const ordered = [...isolates].sort((a, b) => {
+    const la = String((a.data as { label?: string }).label ?? a.id)
+    const lb = String((b.data as { label?: string }).label ?? b.id)
+    return la.localeCompare(lb)
+  })
+
+  let originX = 0
+  let originY = 0
+  if (connected.length) {
+    let maxX = -Infinity
+    let minY = Infinity
+    for (const n of connected) {
+      const w = n.size?.width ?? SIZE[n.kind]?.width ?? 200
+      maxX = Math.max(maxX, n.position.x + w)
+      minY = Math.min(minY, n.position.y)
+    }
+    originX = maxX + laneGap
+    originY = Number.isFinite(minY) ? minY : 0
+  }
+
+  const placedIsolates = ordered.map((n, i) => {
+    const col = Math.floor(i / maxRows)
+    const row = i % maxRows
+    const w = n.size?.width ?? SIZE[n.kind]?.width ?? 200
+    const h = n.size?.height ?? SIZE[n.kind]?.height ?? 60
+    return {
+      ...n,
+      position: {
+        x: originX + col * (w + colGap),
+        y: originY + row * (h + rowGap),
+      },
+    }
+  })
+
+  return { nodes: [...connected, ...placedIsolates], edges: model.edges }
 }
 
 /**

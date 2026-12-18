@@ -1,6 +1,15 @@
 export type GraphNodeKind =
-  'system' | 'instance' | 'context' | 'context-node' | 'api' | 'component' | 'capability' | 'order'
-export type GraphEdgeKind = 'contains' | 'communicates' | 'provides' | 'consumes' | 'default'
+  | 'system'
+  | 'instance'
+  | 'context'
+  | 'context-node'
+  | 'api'
+  | 'component'
+  | 'capability'
+  | 'order'
+  | 'node'
+export type GraphEdgeKind =
+  'contains' | 'communicates' | 'provides' | 'consumes' | 'subscribes' | 'default'
 
 export interface GraphPosition {
   x: number
@@ -100,6 +109,22 @@ export interface OrderNodeData extends BaseNodeData {
     version?: string
   }[]
 }
+export interface LandscapeNodeData extends BaseNodeData {
+  /** node type display name */
+  type?: string
+  /** advertised base API URL */
+  url?: string
+  /** url without scheme, what the card and the list show */
+  host?: string
+  /** placeholder for a subscription target with no live advertising node */
+  unresolved?: boolean
+  /** other landscape nodes that share this url (seed-only co-location); not edged */
+  colocated?: string[]
+  /** display names of nodes that subscribe to this url (tooltip) */
+  providers?: string[]
+  /** display names of peer urls this node subscribes to (tooltip) */
+  consumers?: string[]
+}
 
 export interface SystemGraphNode extends BaseGraphNode {
   kind: 'system'
@@ -133,6 +158,10 @@ export interface OrderGraphNode extends BaseGraphNode {
   kind: 'order'
   data: OrderNodeData
 }
+export interface LandscapeGraphNode extends BaseGraphNode {
+  kind: 'node'
+  data: LandscapeNodeData
+}
 
 export type GraphNode =
   | SystemGraphNode
@@ -143,6 +172,7 @@ export type GraphNode =
   | ComponentGraphNode
   | CapabilityGraphNode
   | OrderGraphNode
+  | LandscapeGraphNode
 
 export interface GraphEdge {
   id: string
@@ -161,4 +191,12 @@ export interface GraphModel {
 export interface GraphNodeClick {
   id: string
   kind: GraphNodeKind
+  additive?: boolean
+}
+
+export interface GraphNodeContextMenu {
+  id: string
+  kind: GraphNodeKind
+  x: number
+  y: number
 }

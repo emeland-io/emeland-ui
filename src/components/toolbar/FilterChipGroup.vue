@@ -69,7 +69,7 @@ const openMenuOwner = vueRef<symbol | null>(null)
 <template>
   <div
     v-if="normalized.length > 0"
-    class="flex items-center gap-1.5 rounded bg-bg-2 px-2 py-1"
+    class="flex w-max shrink-0 items-center gap-1.5 rounded bg-bg-2 px-2 py-1"
   >
     <span
       class="shrink-0 cursor-default select-none text-micro font-medium uppercase tracking-wider text-text-4"
@@ -79,7 +79,7 @@ const openMenuOwner = vueRef<symbol | null>(null)
     <button
       v-for="item in visible"
       :key="item.id"
-      class="rounded px-2 py-0.5 font-mono text-meta transition-colors"
+      class="shrink-0 whitespace-nowrap rounded px-2 py-0.5 font-mono text-meta transition-colors"
       :class="
         active.has(item.id) ? activeClass : 'bg-bg-0 text-text-3 hover:bg-bg-1 hover:text-text-1'
       "
@@ -94,7 +94,7 @@ const openMenuOwner = vueRef<symbol | null>(null)
       class="relative"
     >
       <button
-        class="flex items-center gap-1 rounded px-2 py-0.5 font-mono text-meta transition-colors"
+        class="flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 py-0.5 font-mono text-meta transition-colors"
         :class="
           hasActiveOverflow ? activeClass : 'bg-bg-0 text-text-3 hover:bg-bg-1 hover:text-text-1'
         "
