@@ -1,10 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { BaseEdge, getSmoothStepPath, Position } from '@vue-flow/core'
+import { BaseEdge, Position } from '@vue-flow/core'
+import { channelPath, type ChannelRoute } from '@/utils/channelRoute'
 
-/*
-edge whose vertical segment runs in its own "lane"
-*/
 const props = withDefaults(
   defineProps<{
     id: string
@@ -15,7 +13,7 @@ const props = withDefaults(
     sourcePosition?: Position
     targetPosition?: Position
     markerEnd?: string
-    data?: { lane?: number }
+    data?: { route?: ChannelRoute; flow?: boolean }
   }>(),
   {
     sourcePosition: Position.Right,
@@ -27,33 +25,47 @@ const props = withDefaults(
 
 defineOptions({ inheritAttrs: false })
 
-const PAD = 12 // minimum horizontal stub length at both ends
-
 const path = computed(() => {
-  const mid = (props.sourceX + props.targetX) / 2
-  let centerX = mid
-  if (props.targetX - props.sourceX > PAD * 2) {
-    const laneX = mid + (props.data?.lane ?? 0)
-    centerX = Math.min(Math.max(laneX, props.sourceX + PAD), props.targetX - PAD)
+  const route: ChannelRoute = props.data?.route ?? {
+    type: 'step',
+    centerX: (props.sourceX + props.targetX) / 2,
   }
-  return getSmoothStepPath({
-    sourceX: props.sourceX,
-    sourceY: props.sourceY,
-    sourcePosition: props.sourcePosition,
-    targetX: props.targetX,
-    targetY: props.targetY,
-    targetPosition: props.targetPosition,
-    centerX,
-    offset: 8,
-    borderRadius: 5,
-  })[0]
+  return channelPath(props.sourceX, props.sourceY, props.targetX, props.targetY, route)
 })
+
+const flowing = computed(() => !!props.data?.flow)
 </script>
 
 <template>
+  <path
+    class="channel-edge-halo"
+    :d="path"
+    fill="none"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
   <BaseEdge
     :id="id"
     :path="path"
     :marker-end="markerEnd"
+    :style="flowing ? { stroke: 'transparent', strokeWidth: 2 } : undefined"
+  />
+  <path
+    v-if="flowing"
+    class="channel-edge-flow"
+    :d="path"
+    fill="none"
   />
 </template>
+
+<style scoped>
+.channel-edge-halo {
+  stroke: var(--graph-edge-halo, transparent);
+  stroke-width: 5;
+  pointer-events: none;
+}
+.channel-edge-flow {
+  stroke: var(--color-accent);
+  pointer-events: none;
+}
+</style>

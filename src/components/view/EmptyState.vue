@@ -24,6 +24,7 @@ withDefaults(
       />
       <p class="mt-3 text-body text-text-2">{{ title }}</p>
       <p class="mt-1 text-label text-text-4">{{ hint }}</p>
+      <slot />
     </div>
   </div>
 </template>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useApiStore } from '@/stores/apis'
 import { useComponentStore } from '@/stores/components'
 import { useSystemStore } from '@/stores/systems'
@@ -29,6 +29,7 @@ const props = withDefaults(
     matchIds?: Set<string>
     cursorId?: string
     suspendCursorFollow?: boolean
+    showLegend?: boolean
   }>(),
   {
     showInstances: false,
@@ -38,6 +39,7 @@ const props = withDefaults(
     matchIds: () => new Set<string>(),
     cursorId: '',
     suspendCursorFollow: false,
+    showLegend: false,
   },
 )
 
@@ -45,6 +47,7 @@ const emit = defineEmits<{
   select: [id: string]
   'open-instance': [id: string]
   'open-api': [id: string]
+  'update:showLegend': [visible: boolean]
 }>()
 
 const store = useComponentStore()
@@ -80,7 +83,7 @@ const legendColumns = computed<LegendItem[][]>(() => {
   if (props.showApis) nodes.push({ swatch: API_PILL, label: 'api' })
 
   const edges: LegendItem[] = [
-    { swatch: { shape: 'arrow' }, label: props.showApis ? 'provides' : 'depends on' },
+    { swatch: { shape: 'arrow', dashed: true }, label: props.showApis ? 'provides' : 'depends on' },
   ]
   if (props.showApis) edges.push({ swatch: { shape: 'arrow', dashed: true }, label: 'consumes' })
   edges.push({ swatch: { shape: 'chip', type: 'System' }, label: 'system' })
@@ -95,10 +98,21 @@ function onNodeClick({ id, kind }: GraphNodeClick) {
   else if (kind === 'instance') emit('open-instance', stripPrefix('instance', id))
   else if (kind === 'api') emit('open-api', stripPrefix('api', id))
 }
+const shell = ref<InstanceType<typeof GraphPaneShell> | null>(null)
+defineExpose({
+  fit: () => shell.value?.fit(),
+  focusSelected: () => shell.value?.focusSelected(),
+  focusNode: (id: string) => shell.value?.focusNode(id),
+  followNode: (id: string) => shell.value?.followNode(id),
+  focusMatches: () => shell.value?.focusMatches(),
+  zoomIn: () => shell.value?.zoomIn(),
+  zoomOut: () => shell.value?.zoomOut(),
+})
 </script>
 
 <template>
   <GraphPaneShell
+    ref="shell"
     :show-controls="showControls"
     :match-ids="matchIds"
     :nodes="graphModel.nodes"
@@ -107,6 +121,8 @@ function onNodeClick({ id, kind }: GraphNodeClick) {
     :cursor-id="cursorId ? prefixedId('instance', cursorId) : ''"
     :suspend-cursor-follow="suspendCursorFollow"
     :legend-columns="legendColumns"
+    :show-legend="showLegend"
+    @update:show-legend="emit('update:showLegend', $event)"
     @node-click="onNodeClick"
   />
 </template>

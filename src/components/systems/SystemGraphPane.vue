@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import { IconAlertTriangle } from '@tabler/icons-vue'
 import { useSystemStore } from '@/stores/systems'
 import { useContextStore } from '@/stores/contexts'
 import { useFindingsStore } from '@/stores/findings'
@@ -8,7 +9,9 @@ import { buildSystemGraph } from '@/graph/systemGraph'
 import type { GraphNodeClick } from '@/types/graph'
 import GraphPaneShell from '@/components/graph/GraphPaneShell.vue'
 import { type LegendItem } from '@/components/graph/GraphLegend.vue'
+import { type ContextMenuItem } from '@/components/ContextMenu.vue'
 import { UNMAPPED_RECT } from '@/components/graph/legendSwatches'
+import { LAYER_TOGGLE_KEYS } from '@/constants/shortcuts'
 import type { System } from '@/types/system'
 
 const props = withDefaults(
@@ -21,6 +24,7 @@ const props = withDefaults(
     showUnmapped?: boolean
     cursorId?: string
     suspendCursorFollow?: boolean
+    showLegend?: boolean
   }>(),
   {
     showControls: true,
@@ -29,17 +33,36 @@ const props = withDefaults(
     matchIds: () => new Set<string>(),
     cursorId: '',
     suspendCursorFollow: false,
+    showLegend: false,
   },
 )
 
 const emit = defineEmits<{
   select: [id: string]
   'open-instance': [id: string]
+  'update:showLegend': [visible: boolean]
+  'toggle-unmapped': []
 }>()
 
 const store = useSystemStore()
 const contextStore = useContextStore()
 const findingsStore = useFindingsStore()
+
+const canToggleUnmapped = computed(() => props.showInstances && store.unmappedInstances.length > 0)
+
+const paneMenuExtras = computed<ContextMenuItem[]>(() => [
+  {
+    id: 'toggle-unmapped',
+    label: props.showUnmapped ? 'Hide unmapped' : 'Show unmapped',
+    icon: IconAlertTriangle,
+    hint: LAYER_TOGGLE_KEYS.unmapped,
+    disabled: !canToggleUnmapped.value,
+  },
+])
+
+function onPaneMenuAction(id: string) {
+  if (id === 'toggle-unmapped') emit('toggle-unmapped')
+}
 
 function contextName(contextId: string | undefined): string | undefined {
   if (!contextId) return undefined
@@ -89,7 +112,7 @@ const legendColumns = computed<LegendItem[][]>(() => {
           label: 'context',
         },
       ]
-    : [{ swatch: { shape: 'arrow' }, label: 'sub-system' }]
+    : [{ swatch: { shape: 'arrow', dashed: true }, label: 'sub-system' }]
 
   return [nodes, edges]
 })
@@ -98,10 +121,22 @@ function onNodeClick({ id, kind }: GraphNodeClick) {
   if (kind === 'system') emit('select', id)
   else if (kind === 'instance') emit('open-instance', id)
 }
+const shell = ref<InstanceType<typeof GraphPaneShell> | null>(null)
+
+defineExpose({
+  fit: () => shell.value?.fit(),
+  focusSelected: () => shell.value?.focusSelected(),
+  focusNode: (id: string) => shell.value?.focusNode(id),
+  followNode: (id: string) => shell.value?.followNode(id),
+  focusMatches: () => shell.value?.focusMatches(),
+  zoomIn: () => shell.value?.zoomIn(),
+  zoomOut: () => shell.value?.zoomOut(),
+})
 </script>
 
 <template>
   <GraphPaneShell
+    ref="shell"
     :show-controls="showControls"
     :match-ids="matchIds"
     :nodes="graphModel.nodes"
@@ -110,6 +145,10 @@ function onNodeClick({ id, kind }: GraphNodeClick) {
     :cursor-id="cursorId"
     :suspend-cursor-follow="suspendCursorFollow"
     :legend-columns="legendColumns"
+    :show-legend="showLegend"
+    :pane-menu-extras="paneMenuExtras"
+    @update:show-legend="emit('update:showLegend', $event)"
+    @pane-menu-action="onPaneMenuAction"
     @node-click="onNodeClick"
   />
 </template>

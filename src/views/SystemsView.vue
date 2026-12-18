@@ -362,6 +362,7 @@ onMounted(async () => {
             </template>
             <SystemGraphPane
               ref="graphPane"
+              v-model:show-legend="graphPanel.legendVisible"
               :match-ids="matchIds"
               :systems="chipFilteredSystems"
               :selected-id="selectedId"
@@ -373,6 +374,7 @@ onMounted(async () => {
               class="h-full"
               @select="selectSystem"
               @open-instance="openInstanceInDrawer"
+              @toggle-unmapped="toggleUnmapped"
             />
           </GraphPanel>
 

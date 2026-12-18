@@ -176,6 +176,7 @@ export function layoutFramedColumns(
 
   const memberRow = new Map<string, number>()
   const bandCentre = new Map<string, number>()
+  const bandSpanOf = new Map<string, { min: number; max: number }>()
   let row = 0
   for (const key of bandOrder) {
     const members = bandMembers.get(key)!
@@ -184,7 +185,16 @@ export function layoutFramedColumns(
       row += 1
     } else {
       const first = row
-      for (const m of members) memberRow.set(m.id, row++)
+      for (const m of members) {
+        memberRow.set(m.id, row)
+        const span = bandSpanOf.get(m.frameId)
+        if (!span) bandSpanOf.set(m.frameId, { min: row, max: row })
+        else {
+          span.min = Math.min(span.min, row)
+          span.max = Math.max(span.max, row)
+        }
+        row++
+      }
       bandCentre.set(key, first + (members.length - 1) / 2)
     }
   }
@@ -192,9 +202,8 @@ export function layoutFramedColumns(
   // aligned across frames when floats and banded members share a frame)
   const bandBasePx = floatZoneBottom > 0 ? floatZoneBottom + (o.rowH - o.nodeH) : 0
   const bandedBottom = row > 0 ? bandBasePx + rowY(row - 1) + o.nodeH : 0
-  // frames holding banded members share the global band height so the columns
-  // stay aligned; float-only frames (e.g. the unmapped bucket) size to their
-  // own content instead of stretching to the tallest band
+  // Full column height, still used when a lane mixes banded members with floats.
+  // A lane of only banded members sizes to its own first and last row instead
   const bandedHeight = Math.max(o.header + o.pad, bandedBottom + o.pad)
 
   const orderedFrames = [...input.frames].sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
@@ -218,6 +227,16 @@ export function layoutFramedColumns(
     return floatPadXOf(id) * 2 + cols * o.memberWidth + (cols - 1) * FLOAT_COL_GAP
   }
 
+  const frameOriginY = (id: string): number => {
+    const frame = frameById.get(id)
+    if (!frame || frame.parentId) return 0
+    if ((innerFramesOf.get(id)?.length ?? 0) > 0) return 0
+    if ((floatBottomOf.get(id) ?? 0) > 0) return 0
+    const span = bandSpanOf.get(id)
+    if (!span) return 0
+    return Math.max(0, bandBasePx + rowY(span.min) - o.header)
+  }
+
   const frameHeightOf = (id: string): number => {
     const kids = innerFramesOf.get(id)
     if (kids?.length) {
@@ -225,6 +244,12 @@ export function layoutFramedColumns(
     }
     const floats = floatBottomOf.get(id) ?? 0
     if (isInner(id)) return floats + INNER_PAD
+    const span = bandSpanOf.get(id)
+    if (span && floats === 0 && !innerFramesOf.get(id)?.length) {
+      const origin = frameOriginY(id)
+      const lastBottom = bandBasePx + rowY(span.max) + o.nodeH
+      return lastBottom + o.pad - origin
+    }
     if (bandedFrames.has(id) || floats === 0) return Math.max(bandedHeight, floats + o.pad)
     return floats + o.pad
   }
@@ -291,7 +316,7 @@ export function layoutFramedColumns(
   // places a top-level frame plus its inner frames; returns its width
   const placeTopFrame = (f: LayoutFrame, x: number) => {
     const width = frameWidthOf(f.id)
-    pushFrameNode(f, x, 0, width, frameHeightOf(f.id))
+    pushFrameNode(f, x, frameOriginY(f.id), width, frameHeightOf(f.id))
     let innerNextX = o.pad
     for (const k of innerFramesOf.get(f.id) ?? []) {
       const kw = frameWidthOf(k.id)
@@ -315,7 +340,10 @@ export function layoutFramedColumns(
             (floatPos.get(m.id)?.col ?? 0) * (o.memberWidth + FLOAT_COL_GAP),
           y: floatPos.get(m.id)?.y ?? floatHeaderOf(m.frameId),
         }
-      : { x: innerX, y: bandBasePx + rowY(memberRow.get(m.id) ?? 0) }
+      : {
+          x: innerX,
+          y: bandBasePx + rowY(memberRow.get(m.id) ?? 0) - frameOriginY(m.frameId),
+        }
     nodes.push({
       id: m.id,
       kind: m.kind,

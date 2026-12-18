@@ -3,31 +3,20 @@ import { API } from '@/constants/api'
 import type { Node, NodeType, NodeTypeRef } from '@/types/node'
 import { decodeAnnotations } from './decode'
 import { MINIMAL_LIST_FIELDS, decodeTypeEntity, makeResourceApi } from './resource'
-import type {
-  NodeView as NodeWire,
-  NodeSummaryView as NodeSummaryWire,
-  NodeType as NodeTypeWire,
-} from './gen/types.gen'
+import type { NodeView as NodeWire, NodeType as NodeTypeWire } from './gen/types.gen'
 import { zNodeSummaryView, zNodeType, zNodeView, zInstanceListItem } from './gen/zod.gen'
 
 type NodeTypeViewWire = NodeWire['nodeType']
 
 const zNodeIdentity = {
-  url: z.string().optional(),
   subscriptions: z.array(z.string()).optional(),
 }
 
 const zNodeSummaryViewWithIdentity = zNodeSummaryView.extend(zNodeIdentity)
 const zNodeViewWithIdentity = zNodeView.extend(zNodeIdentity)
 
-type NodeSummaryWireWithIdentity = NodeSummaryWire & {
-  url?: string
-  subscriptions?: string[]
-}
-type NodeWireWithIdentity = NodeWire & {
-  url?: string
-  subscriptions?: string[]
-}
+type NodeSummaryWireWithIdentity = z.infer<typeof zNodeSummaryViewWithIdentity>
+type NodeWireWithIdentity = z.infer<typeof zNodeViewWithIdentity>
 
 function decodeNodeTypeRef(raw: NodeTypeViewWire): NodeTypeRef | undefined {
   if (!raw) return undefined
@@ -40,7 +29,7 @@ function decodeNode(res: NodeWireWithIdentity | NodeSummaryWireWithIdentity): No
     displayName: res.displayName ?? '',
     description: res.description ?? '',
     nodeType: decodeNodeTypeRef(res.nodeType),
-    url: res.url ?? '',
+    url: res.url,
     subscriptions: res.subscriptions ?? [],
     annotations: decodeAnnotations(res.annotations),
   }

@@ -249,6 +249,7 @@ onMounted(async () => {
           >
             <ContextGraphPane
               ref="graphPane"
+              v-model:show-legend="graphPanel.legendVisible"
               :match-ids="matchIds"
               :contexts="chipFilteredContexts"
               :selected-id="selectedId"

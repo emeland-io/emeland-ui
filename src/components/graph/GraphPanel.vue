@@ -4,6 +4,7 @@ import {
   IconArrowsMinimize,
   IconBinaryTree,
   IconFocusCentered,
+  IconListDetails,
   IconZoomIn,
   IconZoomOut,
   IconZoomScan,
@@ -72,6 +73,18 @@ withDefaults(
           @dblclick.stop
         >
           <IconZoomIn
+            :size="14"
+            :stroke-width="1.75"
+          />
+        </button>
+        <button
+          class="rounded p-1 transition-colors hover:bg-bg-3"
+          :class="panel.legendVisible ? 'text-accent' : 'text-text-3 hover:text-text-1'"
+          :title="panel.legendVisible ? 'Hide legend' : 'Show legend'"
+          @click.stop="panel.toggleLegend()"
+          @dblclick.stop
+        >
+          <IconListDetails
             :size="14"
             :stroke-width="1.75"
           />

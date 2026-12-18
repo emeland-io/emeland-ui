@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { IconArrowsExchange } from '@tabler/icons-vue'
+import { reactive } from 'vue'
+import { IconArrowsExchange, IconListDetails } from '@tabler/icons-vue'
 import TypeGlyph from '@/components/TypeGlyph.vue'
+import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
 import type { ResourceType } from '@/types/common'
 
 /**
@@ -28,11 +30,29 @@ defineProps<{
   /** items grouped into vertical columns, rendered left to right */
   columns: LegendItem[][]
 }>()
+
+const emit = defineEmits<{
+  hide: []
+}>()
+
+const menu = reactive({ open: false, x: 0, y: 0 })
+const menuItems: ContextMenuItem[] = [{ id: 'hide', label: 'Hide legend', icon: IconListDetails }]
+
+function onContextMenu(e: MouseEvent) {
+  menu.x = e.clientX
+  menu.y = e.clientY
+  menu.open = true
+}
+
+function onMenuSelect(action: string) {
+  if (action === 'hide') emit('hide')
+}
 </script>
 
 <template>
   <div
-    class="absolute right-3 top-3 z-10 flex gap-4 rounded border border-border-1 bg-bg-1/90 px-2.5 py-2 font-mono text-micro text-text-4 opacity-50 transition-opacity hover:opacity-100"
+    class="absolute right-3 top-3 z-30 flex gap-4 rounded border border-border-1 bg-bg-1 px-2.5 py-2 font-mono text-micro text-text-4 shadow-sm"
+    @contextmenu.prevent="onContextMenu"
   >
     <div
       v-for="(column, ci) in columns"
@@ -114,8 +134,8 @@ defineProps<{
             x2="13"
             y2="4"
             stroke="var(--color-text-3)"
-            stroke-width="1.25"
-            :stroke-dasharray="item.swatch.dashed ? '3 2.5' : undefined"
+            stroke-width="1.5"
+            stroke-dasharray="4 3"
           />
           <path
             d="M13 1.4 L19 4 L13 6.6 Z"
@@ -136,4 +156,13 @@ defineProps<{
       </div>
     </div>
   </div>
+  <ContextMenu
+    :open="menu.open"
+    :x="menu.x"
+    :y="menu.y"
+    :items="menuItems"
+    label="Legend actions"
+    @select="onMenuSelect"
+    @close="menu.open = false"
+  />
 </template>

@@ -5,6 +5,8 @@ import { useResizable } from './useResizable'
 export interface GraphPaneHandle {
   fit: () => void
   focusSelected: () => void
+  focusNode: (id: string) => void
+  followNode: (id: string) => void
   focusMatches: () => void
   zoomIn: () => void
   zoomOut: () => void
@@ -29,6 +31,12 @@ export interface GraphPanelOptions {
 export function useGraphPanel({ pane, matchIds }: GraphPanelOptions) {
   const visible = ref(true)
   const fullscreen = ref(false)
+  /** Graph legend overlay; off by default so it does not cover the canvas */
+  const legendVisible = ref(false)
+
+  function toggleLegend() {
+    legendVisible.value = !legendVisible.value
+  }
 
   const {
     size: height,
@@ -80,14 +88,20 @@ export function useGraphPanel({ pane, matchIds }: GraphPanelOptions) {
   return reactive({
     visible,
     fullscreen,
+    legendVisible,
     height,
     isResizing,
     refit,
     toggleGraph,
     toggleFullscreen,
+    toggleLegend,
     onHandleDown,
     fit: () => pane.value?.fit(),
     focusSelected: () => pane.value?.focusSelected(),
+    focusNode: (id: string) =>
+      nextTick(() => requestAnimationFrame(() => pane.value?.focusNode(id))),
+    followNode: (id: string) =>
+      nextTick(() => requestAnimationFrame(() => pane.value?.followNode(id))),
     zoomIn: () => pane.value?.zoomIn(),
     zoomOut: () => pane.value?.zoomOut(),
   })

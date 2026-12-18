@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch, nextTick, useId, onScopeDispose } from 'vue'
 import { useWindowKeydown } from '@/composables/useWindowKeydown'
-import { IconAlertTriangle, IconCircleOff, IconArrowsExchange } from '@tabler/icons-vue'
+import { IconAlertTriangle, IconCircleOff, IconArrowsExchange, IconPinned } from '@tabler/icons-vue'
+import NodeStepIntoAffordance from '@/components/nodes/NodeStepIntoAffordance.vue'
+import type { NodeStepIntoChrome } from '@/utils/nodeStepInto'
 import {
   VueFlow,
   useVueFlow,
@@ -33,10 +35,16 @@ import type {
   ComponentNodeData,
   CapabilityNodeData,
   OrderNodeData,
+  LandscapeNodeData,
   NodeInstanceRef,
 } from '@/types/graph'
+import { categoryColorForNames } from '@/constants/nodeCategory'
 import { ZOOM_IN_KEYS, ZOOM_OUT_KEYS, FIT_VIEW_KEY } from '@/constants/shortcuts'
+import { UNMAPPED_FRAME_ID } from '@/graph/ids'
+import { useGraphGrid } from '@/composables/useGraphGrid'
+import { useGraphEdgeFlow } from '@/composables/useGraphEdgeFlow'
 import { isEditableTarget } from '@/utils/dom'
+import { planChannelRoute, type ChannelRoute } from '@/utils/channelRoute'
 
 const props = withDefaults(
   defineProps<{
@@ -45,23 +53,45 @@ const props = withDefaults(
     selectedId?: string
     showControls?: boolean
     matchIds?: Set<string>
+    focusIds?: Set<string>
+    othersMode?: 'all' | 'dim' | 'hide'
     cursorId?: string
     suspendCursorFollow?: boolean
+    pinnedIds?: Set<string>
+    pathNodeIds?: Set<string>
+    pathEdgeIds?: Set<string>
+    /** Step-into / retry chrome for landscape nodes. */
+    stepIntoById?: Record<string, NodeStepIntoChrome>
+    /** Nodes advertising the landscape currently on screen (host modelsrv). */
+    hostNodeIds?: Set<string>
   }>(),
   {
     selectedId: '',
     showControls: true,
     matchIds: () => new Set<string>(),
+    focusIds: undefined,
+    othersMode: 'all',
     cursorId: '',
     suspendCursorFollow: false,
+    pinnedIds: () => new Set<string>(),
+    pathNodeIds: () => new Set<string>(),
+    pathEdgeIds: () => new Set<string>(),
+    stepIntoById: () => ({}),
+    hostNodeIds: () => new Set<string>(),
   },
 )
 
 const emit = defineEmits<{
-  'node-click': [payload: { id: string; kind: GraphNodeKind }]
+  'node-click': [payload: { id: string; kind: GraphNodeKind; additive?: boolean }]
+  'node-context-menu': [payload: { id: string; kind: GraphNodeKind; x: number; y: number }]
+  'pane-context-menu': [point: { x: number; y: number }]
+  'step-into': [id: string]
+  'retry-probe': [id: string]
 }>()
 
 const flowId = `flow-${useId()}`
+const { grid } = useGraphGrid()
+const { edgeFlow } = useGraphEdgeFlow()
 const {
   fitView,
   zoomIn,
@@ -88,6 +118,11 @@ function onPaneClick(event: MouseEvent) {
   if (!event.shiftKey) return
   const point = screenToFlowCoordinate({ x: event.clientX, y: event.clientY })
   focusFlowPoint(point.x, point.y)
+}
+
+function onPaneContextMenu(event: MouseEvent) {
+  event.preventDefault()
+  emit('pane-context-menu', { x: event.clientX, y: event.clientY })
 }
 
 // graph keyboard shortcuts: shift+enter focuses the cursor/selected node
@@ -127,16 +162,24 @@ useWindowKeydown(onGraphKeys)
 
 const isEmpty = computed(() => props.nodes.length === 0)
 
-const fit = () => {
+const fit = (animated = true) => {
   if (isEmpty.value) return
-  return fitView({ padding: 0.2, duration: 300 })
+  // More padding + maxZoom so the architecture board opens zoomed out, not cropped.
+  return fitView({ padding: 0.45, duration: animated ? 300 : 0, maxZoom: 0.85 })
 }
 
-// Zoom to the current selection; falls back to fitting everything.
+// Zoom to the current selection and the pins, falls back to fitting everything.
 function focusSelected() {
   if (isEmpty.value) return
-  if (!props.selectedId) return fit()
-  return fitView({ nodes: [props.selectedId], padding: 0.6, duration: 300, maxZoom: 1.4 })
+  const present = new Set(props.nodes.map((n) => n.id))
+  const ids = [...props.pinnedIds, props.selectedId].filter((id) => id && present.has(id))
+  if (ids.length === 0) return fit()
+  return fitView({ nodes: ids, padding: ids.length > 1 ? 0.5 : 0.6, duration: 300, maxZoom: 1.4 })
+}
+
+function focusNode(id: string) {
+  if (isEmpty.value || !props.nodes.some((n) => n.id === id)) return
+  return fitView({ nodes: [id], padding: 0.6, duration: 300, maxZoom: 1.4 })
 }
 
 function focusMatches() {
@@ -146,7 +189,7 @@ function focusMatches() {
   return fitView({ nodes: ids, padding: 0.9, duration: 400, maxZoom: 1.1 })
 }
 
-defineExpose({ fit, focusSelected, focusMatches, zoomIn, zoomOut })
+defineExpose({ fit, focusSelected, focusNode, followNode, focusMatches, zoomIn, zoomOut })
 
 // Follow the selection / the instance cursor: pan the node into view only
 // when it is not fully visible — never yank the viewport while the node is
@@ -191,11 +234,73 @@ watch(
   },
 )
 
-onNodesInitialized(fit)
+onNodesInitialized(() => fit(false))
 watch(
   () => props.nodes.map((n) => n.id).join('|'),
-  () => nextTick(fit),
+  () => nextTick(() => fit(false)),
 )
+
+const neighbourIds = computed(() => {
+  const ids = new Set<string>()
+  if (!props.selectedId) return ids
+  const adj = new Map<string, string[]>()
+  for (const e of props.edges) {
+    adj.set(e.source, [...(adj.get(e.source) ?? []), e.target])
+    adj.set(e.target, [...(adj.get(e.target) ?? []), e.source])
+  }
+  const frontier = [props.selectedId]
+  for (let hop = 0; hop < 2; hop++) {
+    const next: string[] = []
+    for (const cur of frontier) {
+      for (const n of adj.get(cur) ?? []) {
+        if (n === props.selectedId || ids.has(n)) continue
+        ids.add(n)
+        next.push(n)
+      }
+    }
+    frontier.length = 0
+    frontier.push(...next)
+  }
+  return ids
+})
+
+const unmappedLaneIds = computed(() => {
+  const ids = new Set<string>()
+  for (const n of props.nodes) {
+    if (n.id === UNMAPPED_FRAME_ID || n.id.startsWith(`${UNMAPPED_FRAME_ID}:`)) {
+      ids.add(n.id)
+      continue
+    }
+    if ((n.data as InstanceNodeData | undefined)?.unmapped) {
+      ids.add(n.id)
+      continue
+    }
+    if (
+      n.parentId &&
+      (n.parentId === UNMAPPED_FRAME_ID || n.parentId.startsWith(`${UNMAPPED_FRAME_ID}:`))
+    ) {
+      ids.add(n.id)
+    }
+  }
+  return ids
+})
+
+function isNodeDimmed(id: string): boolean {
+  if (props.othersMode !== 'dim') return false
+  // keep the unmapped triage lane readable while the main graph is focused
+  if (unmappedLaneIds.value.has(id)) return false
+  if (props.pinnedIds.size > 0) {
+    if (props.pinnedIds.has(id) || props.pathNodeIds.has(id)) return false
+    if (props.selectedId) return id !== props.selectedId && !neighbourIds.value.has(id)
+    return true
+  }
+  if (props.selectedId) {
+    return id !== props.selectedId && !neighbourIds.value.has(id)
+  }
+  const focus = props.focusIds
+  if (focus && focus.size > 0) return !focus.has(id)
+  return false
+}
 
 const flowNodes = computed<Node[]>(() =>
   props.nodes.map((n) => ({
@@ -205,7 +310,9 @@ const flowNodes = computed<Node[]>(() =>
     parentNode: n.parentId,
     class: [
       props.matchIds.has(n.id) ? 'node-match' : '',
+      props.pinnedIds.has(n.id) ? 'node-pinned' : '',
       n.id === props.cursorId ? 'node-cursor' : '',
+      isNodeDimmed(n.id) ? 'node-dim' : '',
     ]
       .filter(Boolean)
       .join(' '),
@@ -222,7 +329,7 @@ const flowNodes = computed<Node[]>(() =>
 // node geometry (frame members are positioned relative to their frame)
 const nodeGeom = computed(() => {
   const byId = new Map(props.nodes.map((n) => [n.id, n]))
-  const geom = new Map<string, { x: number; y: number; width: number }>()
+  const geom = new Map<string, { x: number; y: number; width: number; height: number }>()
   const resolve = (n: GraphNode): { x: number; y: number } => {
     const cached = geom.get(n.id)
     if (cached) return cached
@@ -232,20 +339,22 @@ const nodeGeom = computed(() => {
   }
   for (const n of props.nodes) {
     const p = resolve(n)
-    geom.set(n.id, { x: p.x, y: p.y, width: n.size?.width ?? 200 })
+    geom.set(n.id, {
+      x: p.x,
+      y: p.y,
+      width: n.size?.width ?? 200,
+      height: n.size?.height ?? 68,
+    })
   }
   return geom
 })
 
-// Give every edge its own handle, spread along the node side and ordered by the
-// other endpoints position, plus its own lane for the vertical segment, so
-// parallel edges (e.g. parent -> children) don't overlap or cross.
-const LANE_GAP = 10
-const LANE_BUCKET = 16
+const LANE_GAP = 16
 
 const edgePlan = computed(() => {
   const geom = nodeGeom.value
-  const absPos = (id: string) => geom.get(id) ?? { x: 0, y: 0, width: 200 }
+  const absPos = (id: string) => geom.get(id) ?? { x: 0, y: 0, width: 200, height: 68 }
+  const kindOf = (id: string) => props.nodes.find((n) => n.id === id)?.kind
 
   const out = new Map<string, GraphEdge[]>()
   const inc = new Map<string, GraphEdge[]>()
@@ -274,58 +383,58 @@ const edgePlan = computed(() => {
     return plan
   }
 
-  const intervals = [...geom.values()].map((g) => [g.x, g.x + g.width] as const)
-  const isFree = (x: number) => !intervals.some(([a, b]) => x > a - 2 && x < b + 2)
+  const allBoxes = [...geom.entries()].filter(([id]) => kindOf(id) !== 'context').map(([, g]) => g)
 
-  const TRUNK_PAD = 12
-  const lanes = new Map<string, number>()
-  const channels = new Map<number, GraphEdge[]>()
-  const midXOf = new Map<string, number>()
-  const boundsOf = new Map<string, { lo: number; hi: number }>()
+  const routes = new Map<string, ChannelRoute>()
+  const raw: { id: string; route: ChannelRoute }[] = []
   for (const e of props.edges) {
     if (!geom.has(e.source) || !geom.has(e.target)) continue
-    const sourceRight = absPos(e.source).x + absPos(e.source).width
-    const targetLeft = absPos(e.target).x
-    midXOf.set(e.id, (sourceRight + targetLeft) / 2)
-    boundsOf.set(e.id, { lo: sourceRight + TRUNK_PAD, hi: targetLeft - TRUNK_PAD })
-    const key = Math.round(midXOf.get(e.id)! / LANE_BUCKET)
-    channels.set(key, [...(channels.get(key) ?? []), e])
-  }
-  for (const edges of channels.values()) {
-    const sorted = [...edges].sort(
-      (a, b) =>
-        absPos(a.source).y - absPos(b.source).y ||
-        absPos(a.target).y - absPos(b.target).y ||
-        a.id.localeCompare(b.id),
-    )
-    const used = new Set<number>()
-    sorted.forEach((e, i) => {
-      const mid = midXOf.get(e.id)!
-      const { lo, hi } = boundsOf.get(e.id)!
-      const stagger = edges.length > 1 ? (i - (sorted.length - 1) / 2) * LANE_GAP : 0
-      const desired = mid + stagger
-      let laneX = Math.min(Math.max(desired, lo), hi)
-      if (!isFree(laneX) || used.has(Math.round(laneX))) {
-        for (let d = 1; lo <= hi; d++) {
-          const right = desired + d * LANE_GAP
-          const left = desired - d * LANE_GAP
-          if (right > hi && left < lo) break
-          if (right <= hi && isFree(right) && !used.has(Math.round(right))) {
-            laneX = right
-            break
-          }
-          if (left >= lo && isFree(left) && !used.has(Math.round(left))) {
-            laneX = left
-            break
-          }
-        }
-      }
-      used.add(Math.round(laneX))
-      lanes.set(e.id, laneX - mid)
+    const s = absPos(e.source)
+    const t = absPos(e.target)
+    const obstacles = allBoxes.filter((g) => g !== s && g !== t)
+    raw.push({
+      id: e.id,
+      route: planChannelRoute({
+        source: s,
+        target: t,
+        sourceY: s.y + s.height / 2,
+        targetY: t.y + t.height / 2,
+        obstacles,
+      }),
     })
   }
 
-  return { source: planSide(out, 'source'), target: planSide(inc, 'target'), edgeHandles, lanes }
+  const skirtGroups = new Map<number, typeof raw>()
+  const stepGroups = new Map<number, typeof raw>()
+  for (const item of raw) {
+    if (item.route.type === 'skirt') {
+      const key = Math.round(item.route.skirtY / 8)
+      skirtGroups.set(key, [...(skirtGroups.get(key) ?? []), item])
+    } else {
+      const key = Math.round(item.route.centerX / 24)
+      stepGroups.set(key, [...(stepGroups.get(key) ?? []), item])
+    }
+  }
+  for (const group of skirtGroups.values()) {
+    group
+      .sort((a, b) => a.id.localeCompare(b.id))
+      .forEach((item, i) => {
+        const base = item.route.type === 'skirt' ? item.route.skirtY : 0
+        const stagger = (i - (group.length - 1) / 2) * LANE_GAP
+        routes.set(item.id, { type: 'skirt', skirtY: base + stagger })
+      })
+  }
+  for (const group of stepGroups.values()) {
+    group
+      .sort((a, b) => a.id.localeCompare(b.id))
+      .forEach((item, i) => {
+        const base = item.route.type === 'step' ? item.route.centerX : 0
+        const stagger = (i - (group.length - 1) / 2) * LANE_GAP
+        routes.set(item.id, { type: 'step', centerX: base + stagger })
+      })
+  }
+
+  return { source: planSide(out, 'source'), target: planSide(inc, 'target'), edgeHandles, routes }
 })
 
 function handlesOf(nodeId: string, side: 'source' | 'target'): string[] {
@@ -402,10 +511,15 @@ const tooltip = computed(() => {
     .slice()
     .sort((a, b) => (b.unresolved ? 1 : 0) - (a.unresolved ? 1 : 0) || a.name.localeCompare(b.name))
 
-  // provider/consumer names are emitted by the builders (ApiNodeData)
-  const apiData = node.data as { providers?: string[]; consumers?: string[] }
+  // provider/consumer names are emitted by the builders (ApiNodeData / LandscapeNodeData)
+  const apiData = node.data as {
+    providers?: string[]
+    consumers?: string[]
+    colocated?: string[]
+  }
   const providers = apiData.providers ?? []
   const consumers = apiData.consumers ?? []
+  const colocated = apiData.colocated ?? []
 
   // Place the tooltip where it fits: above, below, right or left of the node
   const { x, y, zoom } = viewport.value
@@ -454,20 +568,31 @@ const tooltip = computed(() => {
     instances,
     providers,
     consumers,
+    colocated,
     incoming: edgePlan.value.target.get(node.id)?.length ?? 0,
     outgoing: edgePlan.value.source.get(node.id)?.length ?? 0,
     style: { left: `${left}px`, top: `${top}px` },
   }
 })
 
-const flowEdges = computed<Edge[]>(() =>
-  props.edges.map((e) => {
-    const isActive = e.source === props.selectedId || e.target === props.selectedId
+const flowEdges = computed<Edge[]>(() => {
+  const neigh = neighbourIds.value
+  const selected = props.selectedId
+  const inFocus = (id: string) => !!selected && (id === selected || neigh.has(id))
+  return props.edges.map((e) => {
+    const isActive =
+      props.pathEdgeIds.has(e.id) ||
+      (selected
+        ? inFocus(e.source) && inFocus(e.target)
+        : e.source === selected || e.target === selected)
     const isHovered =
       hoveredEdgeId.value === e.id ||
       e.source === hoveredNodeId.value ||
       e.target === hoveredNodeId.value
-    const isDim = !!props.selectedId && !isActive
+    const isDim =
+      props.othersMode === 'dim' && (!!selected || props.pinnedIds.size > 0) && !isActive
+    // Flow overlay on selection / pin paths (ChannelEdge); never dash the marker path
+    const animateFlow = edgeFlow.value && isActive
     return {
       id: e.id,
       source: e.source,
@@ -475,37 +600,34 @@ const flowEdges = computed<Edge[]>(() =>
       sourceHandle: edgePlan.value.edgeHandles.get(e.id)?.sourceHandle ?? e.sourceHandle,
       targetHandle: edgePlan.value.edgeHandles.get(e.id)?.targetHandle ?? e.targetHandle,
       type: 'channel',
-      data: { lane: edgePlan.value.lanes.get(e.id) ?? 0 },
+      data: { route: edgePlan.value.routes.get(e.id), flow: animateFlow },
       class: [
-        e.kind === 'consumes' ? 'edge-consumes' : e.kind === 'provides' ? 'edge-provides' : '',
+        e.kind === 'consumes'
+          ? 'edge-consumes'
+          : e.kind === 'provides'
+            ? 'edge-provides'
+            : e.kind === 'subscribes'
+              ? 'edge-subscribes'
+              : '',
         isActive ? 'edge-active' : '',
         isHovered ? 'edge-hovered' : '',
         isDim ? 'edge-dim' : '',
+        animateFlow ? 'edge-flowing' : '',
       ]
         .filter(Boolean)
         .join(' '),
-      zIndex: isActive || isHovered ? 1 : 0,
+      zIndex: isActive || isHovered ? 3 : 1,
       markerEnd: {
         type: MarkerType.ArrowClosed,
         color:
           isActive || isHovered
             ? 'var(--color-accent)'
             : isDim
-              ? 'color-mix(in srgb, var(--color-text-3) 45%, transparent)'
-              : 'var(--color-text-3)',
+              ? 'color-mix(in srgb, var(--graph-edge) 45%, transparent)'
+              : 'var(--graph-edge)',
       },
     }
-  }),
-)
-
-const neighbourIds = computed(() => {
-  const ids = new Set<string>()
-  if (!props.selectedId) return ids
-  for (const e of props.edges) {
-    if (e.source === props.selectedId) ids.add(e.target)
-    else if (e.target === props.selectedId) ids.add(e.source)
-  }
-  return ids
+  })
 })
 
 function isOwnedBySelection(data: unknown): boolean {
@@ -525,7 +647,23 @@ function onNodeClick({ event, node }: NodeMouseEvent) {
   if (node.type === 'context') {
     fitView({ nodes: [node.id], padding: 0.3, duration: 300, maxZoom: 1.2 })
   }
-  emit('node-click', { id: node.id, kind: node.type as GraphNodeKind })
+  emit('node-click', {
+    id: node.id,
+    kind: node.type as GraphNodeKind,
+    additive: event.metaKey || event.ctrlKey,
+  })
+}
+
+function onNodeContextMenu({ event, node }: NodeMouseEvent) {
+  event.preventDefault()
+  const point = event instanceof MouseEvent ? event : (event.touches[0] ?? event.changedTouches[0])
+  if (!point) return
+  emit('node-context-menu', {
+    id: node.id,
+    kind: node.type as GraphNodeKind,
+    x: point.clientX,
+    y: point.clientY,
+  })
 }
 </script>
 
@@ -545,23 +683,26 @@ function onNodeClick({ event, node }: NodeMouseEvent) {
       :id="flowId"
       :nodes="flowNodes"
       :edges="flowEdges"
-      :fit-view-on-init="true"
-      :min-zoom="0.2"
+      :fit-view-on-init="false"
+      :min-zoom="0.15"
       :max-zoom="MAX_ZOOM"
       :nodes-draggable="false"
       :elevate-edges-on-select="false"
       @pane-click="onPaneClick"
+      @pane-context-menu="onPaneContextMenu"
       @node-click="onNodeClick"
+      @node-context-menu="onNodeContextMenu"
       @node-mouse-enter="onNodeMouseEnter"
       @node-mouse-leave="onNodeMouseLeave"
       @edge-mouse-enter="onEdgeMouseEnter"
       @edge-mouse-leave="onEdgeMouseLeave"
     >
       <Background
-        variant="lines"
-        :gap="88"
-        :size="1"
-        pattern-color="rgba(128, 128, 128, 0.10)"
+        v-if="grid !== 'off'"
+        :variant="grid"
+        :gap="grid === 'dots' ? 28 : 88"
+        :size="grid === 'dots' ? 1.5 : 1"
+        color="var(--graph-grid)"
       />
       <Controls
         v-if="showControls"
@@ -710,7 +851,7 @@ function onNodeClick({ event, node }: NodeMouseEvent) {
           :class="id === selectedId ? 'node-inst-unmapped-selected' : ''"
         >
           <div class="flex items-center gap-2">
-            <div class="min-w-0 flex-1 truncate text-body text-text-2">
+            <div class="min-w-0 flex-1 truncate text-body text-text-1">
               {{ (data as InstanceNodeData).label }}
             </div>
             <MappingTag
@@ -719,7 +860,7 @@ function onNodeClick({ event, node }: NodeMouseEvent) {
           </div>
           <div
             v-if="(data as InstanceNodeData).systemInstance || (data as InstanceNodeData).context"
-            class="mt-0.5 flex items-center gap-1 overflow-hidden font-mono text-micro text-text-3"
+            class="mt-0.5 flex items-center gap-1 overflow-hidden font-mono text-micro text-text-2"
           >
             <template v-if="(data as InstanceNodeData).systemInstance">
               <TypeGlyph type="SystemInstance" />
@@ -748,17 +889,17 @@ function onNodeClick({ event, node }: NodeMouseEvent) {
           "
         >
           <div class="node-cut-inner px-3 py-2">
-            <div class="truncate text-body text-text-2">{{ (data as InstanceNodeData).label }}</div>
+            <div class="truncate text-body text-text-1">{{ (data as InstanceNodeData).label }}</div>
             <div
               v-if="(data as InstanceNodeData).context"
-              class="mt-0.5 flex items-center gap-1 font-mono text-micro text-text-3"
+              class="mt-0.5 flex items-center gap-1 font-mono text-micro text-text-2"
             >
               <TypeGlyph type="Context" />
               <span class="truncate">{{ (data as InstanceNodeData).context }}</span>
             </div>
             <div
               v-else-if="(data as InstanceNodeData).system"
-              class="mt-0.5 flex items-center gap-1 font-mono text-micro text-text-3"
+              class="mt-0.5 flex items-center gap-1 font-mono text-micro text-text-2"
             >
               <TypeGlyph type="System" />
               <span class="truncate">{{ (data as InstanceNodeData).system }}</span>
@@ -986,6 +1127,106 @@ function onNodeClick({ event, node }: NodeMouseEvent) {
           :handles="handlesOf(id, 'source')"
         />
       </template>
+
+      <!-- Landscape node (subscription graph) -->
+      <template #node-node="{ id, data }">
+        <div
+          v-if="(data as LandscapeNodeData).unresolved"
+          class="node-proc node-proc--unresolved flex h-full w-full flex-col justify-center px-3 py-2"
+          :class="id === selectedId ? 'node-proc-selected' : ''"
+        >
+          <div class="flex items-center gap-2">
+            <div
+              class="min-w-0 flex-1 truncate font-mono text-micro text-text-2"
+              :title="(data as LandscapeNodeData).url"
+            >
+              {{ (data as LandscapeNodeData).host }}
+            </div>
+            <MappingTag state="unresolved" />
+          </div>
+        </div>
+        <div
+          v-else
+          class="node-proc flex h-full w-full cursor-pointer flex-col justify-center px-3 py-1.5"
+          :class="[
+            (data as LandscapeNodeData).url ? '' : 'node-proc--silent',
+            id === selectedId ? 'node-proc-selected' : '',
+            pinnedIds.has(id) ? 'node-proc-pinned' : '',
+            hostNodeIds.has(id) ? 'node-proc-host' : '',
+          ]"
+        >
+          <div class="flex items-center gap-2">
+            <IconPinned
+              v-if="pinnedIds.has(id)"
+              :size="12"
+              :stroke-width="2"
+              class="shrink-0 text-accent"
+            />
+            <span class="min-w-0 flex-1 truncate text-body font-medium text-text-1">
+              {{ (data as LandscapeNodeData).label }}
+            </span>
+            <span
+              v-if="hostNodeIds.has(id)"
+              class="shrink-0 rounded bg-bg-1/80 px-1 py-0.5 font-mono text-micro font-semibold uppercase tracking-wide text-accent-text ring-1 ring-accent/45"
+              title="This landscape (SELF)"
+            >
+              SELF
+            </span>
+            <NodeStepIntoAffordance
+              :affordance="(stepIntoById[id] ?? { affordance: 'none' }).affordance"
+              :size="12"
+              @retry="emit('retry-probe', id)"
+            />
+            <span
+              v-if="(data as LandscapeNodeData).findings"
+              class="node-findings flex shrink-0 items-center gap-1 rounded-full border border-warning/40 bg-warning/15 px-1.5 py-0.5 font-mono text-micro tabular-nums text-warning"
+            >
+              <IconAlertTriangle
+                :size="10"
+                :stroke-width="2"
+              />
+              {{ (data as LandscapeNodeData).findings }}
+            </span>
+          </div>
+          <div class="mt-1 flex items-center gap-1.5 font-mono text-micro">
+            <span
+              v-if="(data as LandscapeNodeData).type"
+              class="shrink-0 rounded px-1.5 py-0.5"
+              :class="
+                categoryColorForNames(
+                  (data as LandscapeNodeData).type,
+                  (data as LandscapeNodeData).label,
+                )
+              "
+            >
+              {{ (data as LandscapeNodeData).type }}
+            </span>
+            <span
+              v-if="(data as LandscapeNodeData).host"
+              class="min-w-0 truncate text-text-1"
+              :title="(data as LandscapeNodeData).url"
+            >
+              {{ (data as LandscapeNodeData).host }}
+            </span>
+            <span
+              v-else
+              class="italic text-text-2"
+            >
+              no url
+            </span>
+          </div>
+        </div>
+        <FlowHandles
+          type="target"
+          :position="Position.Left"
+          :handles="handlesOf(id, 'target')"
+        />
+        <FlowHandles
+          type="source"
+          :position="Position.Right"
+          :handles="handlesOf(id, 'source')"
+        />
+      </template>
     </VueFlow>
 
     <div
@@ -1001,17 +1242,45 @@ function onNodeClick({ event, node }: NodeMouseEvent) {
         :instances="tooltip.instances"
         :providers="tooltip.providers"
         :consumers="tooltip.consumers"
+        :colocated="tooltip.colocated"
       />
     </div>
   </div>
 </template>
 
 <style scoped>
+.emel-flow {
+  --graph-canvas: #10131a;
+  --graph-node: #343c4d;
+  --graph-node-edge: #6b758a;
+  --graph-edge: #9aa3b5;
+  --graph-edge-halo: color-mix(in srgb, var(--graph-canvas) 88%, transparent);
+  --graph-grid: color-mix(in srgb, var(--color-text-1) 8%, transparent);
+  background: var(--graph-canvas);
+}
+
 .emel-flow :deep(.vue-flow__node.node-match) {
   box-shadow:
-    0 0 0 4px var(--color-bg-0),
+    0 0 0 4px var(--graph-canvas),
     0 0 0 7px var(--color-match);
   border-radius: 4px;
+}
+
+.emel-flow :deep(.vue-flow__node .node-proc-selected),
+.emel-flow :deep(.vue-flow__node .node-comp-selected) {
+  box-shadow:
+    0 0 0 3px var(--graph-canvas),
+    0 0 0 7px var(--color-accent);
+}
+
+.emel-flow :deep(.vue-flow__node.node-dim) {
+  opacity: 0.35;
+  transition: opacity 150ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  .emel-flow :deep(.vue-flow__node.node-dim) {
+    transition: none;
+  }
 }
 
 /* instance keyboard cursor: a plain dot in the search-match yellow */
@@ -1030,10 +1299,10 @@ function onNodeClick({ event, node }: NodeMouseEvent) {
 
 .emel-flow :deep(.vue-flow__background pattern path),
 .emel-flow :deep(.vue-flow__background pattern line) {
-  stroke: color-mix(in srgb, var(--color-border-1) 45%, transparent);
+  stroke: var(--graph-grid);
 }
 .emel-flow :deep(.vue-flow__background pattern circle) {
-  fill: color-mix(in srgb, var(--color-border-1) 45%, transparent);
+  fill: var(--graph-grid);
 }
 
 .node-cut {
@@ -1055,21 +1324,21 @@ function onNodeClick({ event, node }: NodeMouseEvent) {
 }
 
 .frame--unmapped {
-  border: 1.5px dashed color-mix(in srgb, var(--color-warning) 55%, transparent);
-  background: color-mix(in srgb, var(--color-warning) 5%, transparent);
+  border: 1.5px dashed var(--color-warning);
+  background: var(--color-bg-1);
 }
 .frame--unmapped:hover {
-  border-color: color-mix(in srgb, var(--color-warning) 80%, transparent);
-  background: color-mix(in srgb, var(--color-warning) 8%, transparent);
+  border-color: var(--color-warning);
+  background: color-mix(in srgb, var(--color-warning) 10%, var(--color-bg-1));
 }
 
 .frame--group {
-  border: 1.5px dashed color-mix(in srgb, var(--color-text-3) 40%, transparent);
-  background: color-mix(in srgb, var(--color-bg-1) 45%, transparent);
+  border: 1.5px dashed var(--color-text-3);
+  background: var(--color-bg-2);
 }
 .frame--group:hover {
-  border-color: color-mix(in srgb, var(--color-warning) 75%, transparent);
-  background: color-mix(in srgb, var(--color-warning) 7%, var(--color-bg-1));
+  border-color: var(--color-warning);
+  background: color-mix(in srgb, var(--color-warning) 10%, var(--color-bg-2));
 }
 .frame--group .frame-tab:hover {
   background: color-mix(in srgb, var(--color-warning) 20%, var(--color-bg-0));
@@ -1122,10 +1391,6 @@ function onNodeClick({ event, node }: NodeMouseEvent) {
   --node-comp-fill: var(--color-text-4);
   background: var(--node-comp-fill);
 }
-
-[data-theme='light'] .node-comp {
-  --node-comp-fill: color-mix(in srgb, var(--color-text-4) 72%, #fff);
-}
 .node-comp:hover {
   background: color-mix(in srgb, var(--node-comp-fill) 80%, var(--color-accent));
 }
@@ -1140,43 +1405,43 @@ function onNodeClick({ event, node }: NodeMouseEvent) {
 }
 
 .node-inst {
-  background: var(--color-text-4);
+  background: var(--graph-node-edge);
 }
 .node-inst > .node-cut-inner {
-  background: var(--color-bg-1);
+  background: var(--graph-node);
 }
 .node-inst:hover > .node-cut-inner {
-  background: color-mix(in srgb, var(--color-bg-1) 90%, var(--color-accent));
+  background: color-mix(in srgb, var(--graph-node) 90%, var(--color-accent));
 }
 .node-inst-owned {
   background: var(--color-accent);
 }
 .node-inst-owned > .node-cut-inner {
-  background: color-mix(in srgb, var(--color-bg-1) 86%, var(--color-accent));
+  background: color-mix(in srgb, var(--graph-node) 86%, var(--color-accent));
 }
 .node-inst-selected {
   background: var(--color-accent);
 }
 .node-inst-selected > .node-cut-inner,
 .node-inst-selected:hover > .node-cut-inner {
-  background: color-mix(in srgb, var(--color-bg-1) 68%, var(--color-accent));
+  background: color-mix(in srgb, var(--graph-node) 68%, var(--color-accent));
 }
 
 /* order nodes: paper sheet with a folded top-right corner, tinted by status */
 .node-sheet {
-  --sheet-edge: var(--color-border-2);
-  --sheet-tint: var(--color-bg-1);
+  --sheet-edge: var(--graph-node-edge);
+  --sheet-tint: var(--graph-node);
   clip-path: polygon(0 0, calc(100% - 16px) 0, 100% 16px, 100% 100%, 0 100%);
   background: var(--sheet-edge);
   transition: background-color 150ms;
 }
 .node-sheet--partial {
-  --sheet-edge: color-mix(in srgb, var(--color-warning) 60%, var(--color-border-2));
-  --sheet-tint: color-mix(in srgb, var(--color-bg-1) 94%, var(--color-warning));
+  --sheet-edge: color-mix(in srgb, var(--color-warning) 60%, var(--graph-node-edge));
+  --sheet-tint: color-mix(in srgb, var(--graph-node) 94%, var(--color-warning));
 }
 .node-sheet--fulfilled {
-  --sheet-edge: color-mix(in srgb, var(--color-accent) 60%, var(--color-border-2));
-  --sheet-tint: color-mix(in srgb, var(--color-bg-1) 94%, var(--color-accent));
+  --sheet-edge: color-mix(in srgb, var(--color-accent) 60%, var(--graph-node-edge));
+  --sheet-tint: color-mix(in srgb, var(--graph-node) 94%, var(--color-accent));
 }
 .node-sheet-inner {
   clip-path: polygon(
@@ -1218,23 +1483,66 @@ function onNodeClick({ event, node }: NodeMouseEvent) {
   border-color: var(--color-warning);
 }
 
-/* unmapped instances */
+.node-proc {
+  border: 1.5px solid var(--graph-node-edge);
+  border-radius: 6px;
+  background: var(--graph-node);
+  color: var(--color-text-1);
+  transition:
+    background-color 150ms,
+    border-color 150ms;
+}
+.node-proc:hover {
+  background: color-mix(in srgb, var(--graph-node) 90%, var(--color-accent));
+}
+.node-proc-selected,
+.node-proc-selected:hover {
+  border: 2px solid var(--color-accent);
+  background: color-mix(in srgb, var(--graph-node) 82%, var(--color-accent));
+}
+.node-proc-selected .node-findings {
+  background-color: var(--graph-node);
+  border-color: var(--color-warning);
+}
+.node-proc-pinned,
+.node-proc-pinned:hover {
+  border-color: var(--color-accent);
+  box-shadow: inset 0 0 0 1px var(--color-accent);
+}
+.node-proc-host:not(.node-proc-selected),
+.node-proc-host:not(.node-proc-selected):hover {
+  /* strong fill, distinct from selection’s solid accent rim */
+  border: 1.5px solid color-mix(in srgb, var(--color-accent) 55%, var(--graph-node-edge));
+  background: color-mix(in srgb, var(--color-accent) 28%, var(--graph-node));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-accent) 35%, transparent);
+}
+.node-proc--silent {
+  border-style: dashed;
+}
+.node-proc--unresolved,
+.node-proc--unresolved:hover {
+  border: 1.5px dashed var(--color-text-3);
+  background: color-mix(in srgb, var(--color-bg-2) 70%, transparent);
+  cursor: default;
+}
+
+/* unmapped instances — same solid card weight as mapped instances */
 .node-inst-unmapped {
   border: 1.5px dashed var(--color-text-3);
   border-radius: 6px;
-  background: color-mix(in srgb, var(--color-bg-2) 70%, transparent);
+  background: var(--graph-node);
   transition:
     border-color 150ms,
     background-color 150ms;
 }
 .node-inst-unmapped:hover {
   border-color: var(--color-text-2);
-  background: color-mix(in srgb, var(--color-bg-2) 85%, transparent);
+  background: color-mix(in srgb, var(--graph-node) 90%, var(--color-accent));
 }
 .node-inst-unmapped-selected,
 .node-inst-unmapped-selected:hover {
-  border-color: var(--color-accent);
-  background: color-mix(in srgb, var(--color-bg-1) 68%, var(--color-accent));
+  border: 2px solid var(--color-accent);
+  background: color-mix(in srgb, var(--graph-node) 82%, var(--color-accent));
 }
 
 .emel-flow :deep(.vue-flow__node) {
@@ -1267,20 +1575,36 @@ function onNodeClick({ event, node }: NodeMouseEvent) {
 }
 
 .emel-flow :deep(.vue-flow__edge-path) {
-  stroke: var(--color-text-3, rgba(120, 140, 130, 0.8));
+  stroke: var(--graph-edge);
   stroke-width: 1.5;
+  stroke-dasharray: 4 3;
   transition:
     stroke 150ms,
     stroke-width 150ms,
     stroke-opacity 150ms;
 }
-.emel-flow :deep(.vue-flow__edge.edge-consumes .vue-flow__edge-path) {
-  stroke-dasharray: 5 4;
-}
 .emel-flow :deep(.vue-flow__edge.edge-hovered .vue-flow__edge-path),
 .emel-flow :deep(.vue-flow__edge.edge-active .vue-flow__edge-path) {
   stroke: var(--color-accent);
   stroke-width: 2;
+}
+.emel-flow :deep(.vue-flow__edge.edge-flowing .channel-edge-flow) {
+  stroke-width: 2;
+  stroke-dasharray: 12 10;
+  animation: channel-edge-flow 0.85s linear infinite;
+}
+@keyframes channel-edge-flow {
+  to {
+    stroke-dashoffset: -22; /* 12+10 */
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .emel-flow :deep(.vue-flow__edge.edge-flowing .channel-edge-flow) {
+    animation: none;
+  }
+}
+.emel-flow :deep(.vue-flow__edge.edge-flowing .vue-flow__edge-path) {
+  stroke: transparent !important;
 }
 .emel-flow :deep(.vue-flow__edge.edge-dim .vue-flow__edge-path) {
   stroke-opacity: 0.45;
@@ -1302,5 +1626,96 @@ function onNodeClick({ event, node }: NodeMouseEvent) {
 }
 .emel-flow :deep(.vue-flow__controls-button:hover) {
   background: var(--color-bg-2, #222);
+}
+
+/*
+ * Light theme graph: soft workspace canvas, white cards, quiet gray relations.
+ * Edge halo (ChannelEdge) separates strokes from the grid without thickening ink.
+ */
+[data-theme='light'] .emel-flow {
+  /* Neutral paper — must not read like list selection (accent wash) */
+  --graph-canvas: #f2f3f5;
+  --graph-node: #ffffff;
+  --graph-node-edge: color-mix(in srgb, var(--color-text-1) 24%, var(--graph-node));
+  --graph-edge: var(--color-text-3);
+  --graph-edge-halo: var(--graph-canvas);
+  --graph-grid: color-mix(in srgb, var(--color-text-1) 9%, transparent);
+  background: var(--graph-canvas);
+}
+[data-theme='light'] .emel-flow :deep(.vue-flow__edge-path) {
+  stroke: var(--graph-edge);
+}
+[data-theme='light'] .emel-flow :deep(.vue-flow__edge.edge-hovered .vue-flow__edge-path),
+[data-theme='light'] .emel-flow :deep(.vue-flow__edge.edge-active .vue-flow__edge-path) {
+  stroke: var(--color-accent);
+  stroke-width: 2;
+}
+[data-theme='light'] .emel-flow :deep(.vue-flow__edge.edge-flowing .channel-edge-flow) {
+  stroke-width: 2;
+}
+[data-theme='light'] .emel-flow :deep(.vue-flow__edge.edge-hovered .channel-edge-halo),
+[data-theme='light'] .emel-flow :deep(.vue-flow__edge.edge-active .channel-edge-halo) {
+  stroke-width: 6;
+}
+[data-theme='light'] .node-comp {
+  --node-comp-fill: var(--graph-node);
+  filter: drop-shadow(0 0 0.55px color-mix(in srgb, var(--color-text-1) 40%, transparent))
+    drop-shadow(0 1px 2px color-mix(in srgb, var(--color-text-1) 7%, transparent));
+}
+[data-theme='light'] .node-inst {
+  background: var(--graph-node-edge);
+}
+[data-theme='light'] .node-inst > .node-cut-inner {
+  background: var(--graph-node);
+}
+[data-theme='light'] .node-inst:hover > .node-cut-inner {
+  background: color-mix(in srgb, var(--graph-node) 90%, var(--color-accent));
+}
+[data-theme='light'] .node-inst-owned > .node-cut-inner,
+[data-theme='light'] .node-inst-selected > .node-cut-inner,
+[data-theme='light'] .node-inst-selected:hover > .node-cut-inner {
+  background: color-mix(in srgb, var(--graph-node) 72%, var(--color-accent));
+}
+[data-theme='light'] .node-proc,
+[data-theme='light'] .node-inst-unmapped {
+  background: var(--graph-node);
+  border-color: var(--graph-node-edge);
+}
+[data-theme='light'] .node-proc:hover,
+[data-theme='light'] .node-inst-unmapped:hover {
+  background: color-mix(in srgb, var(--graph-node) 90%, var(--color-accent));
+}
+[data-theme='light'] .node-proc-selected,
+[data-theme='light'] .node-proc-selected:hover,
+[data-theme='light'] .node-inst-unmapped-selected,
+[data-theme='light'] .node-inst-unmapped-selected:hover {
+  background: var(--graph-node);
+}
+[data-theme='light'] .node-proc-host:not(.node-proc-selected),
+[data-theme='light'] .node-proc-host:not(.node-proc-selected):hover {
+  border-color: color-mix(in srgb, var(--color-accent) 50%, var(--graph-node-edge));
+  background: color-mix(in srgb, var(--color-accent) 18%, var(--graph-node));
+}
+[data-theme='light'] .node-sheet {
+  --sheet-edge: var(--graph-node-edge);
+  --sheet-tint: var(--graph-node);
+}
+[data-theme='light'] .frame--context {
+  background: color-mix(in srgb, var(--color-text-1) 8%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-text-1) 16%, transparent);
+}
+[data-theme='light'] .frame--context:hover {
+  background: color-mix(in srgb, var(--color-text-1) 12%, transparent);
+}
+[data-theme='light'] .frame--context .frame-tab {
+  background: var(--graph-node);
+  color: var(--color-text-2);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-text-1) 12%, transparent);
+}
+[data-theme='light'] .frame--unmapped {
+  background: var(--graph-node);
+}
+[data-theme='light'] .frame--group {
+  background: color-mix(in srgb, var(--graph-canvas) 55%, var(--graph-node));
 }
 </style>

@@ -379,6 +379,7 @@ onMounted(async () => {
             </template>
             <ApiGraphPane
               ref="graphPane"
+              v-model:show-legend="graphPanel.legendVisible"
               :match-ids="new Set([...matchIds].map((id) => prefixedId('api', id)))"
               :apis="chipFilteredApis"
               :selected-id="selectedId"

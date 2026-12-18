@@ -19,8 +19,10 @@ const props = withDefaults(
     instances?: NodeInstanceRef[]
     providers?: string[]
     consumers?: string[]
+    /** other nodes sharing this url (landscape co-location) */
+    colocated?: string[]
   }>(),
-  { instances: () => [], providers: () => [], consumers: () => [] },
+  { instances: () => [], providers: () => [], consumers: () => [], colocated: () => [] },
 )
 
 const MAX_DESCRIPTION = 200
@@ -37,6 +39,7 @@ const KIND_LABEL: Record<GraphNodeKind, string> = {
   component: 'Component',
   capability: 'Capability',
   order: 'Order',
+  node: 'Node',
 }
 
 // Node data is a partial union, read the optional fields loosely
@@ -57,6 +60,7 @@ const data = computed(
       description?: string
       unmapped?: boolean
       unresolved?: boolean
+      url?: string
       lifecycle?: string
       status?: string
       statusLabel?: string
@@ -97,8 +101,10 @@ const facts = computed(() => {
   const rows: string[] = []
   if (d.abstract !== undefined) rows.push(d.abstract ? 'Abstract' : 'Concrete')
   if (d.unmapped) rows.push(d.unresolved ? 'Unresolved parent' : 'Unmapped')
+  if (props.node.kind === 'node' && d.unresolved) rows.push('Unresolved peer')
   // instance type is already shown in the badge
   if (d.type && props.node.kind !== 'instance') rows.push(d.type)
+  if (props.node.kind === 'node' && d.url && !d.unresolved) rows.push(d.url)
   if (d.component) rows.push(d.component)
   if (d.system) rows.push(d.system)
   if (d.systemInstance) rows.push(d.systemInstance)
@@ -142,6 +148,8 @@ const providerRows = computed(() => props.providers.slice(0, MAX_RELATIONS))
 const moreProviders = computed(() => Math.max(0, props.providers.length - MAX_RELATIONS))
 const consumerRows = computed(() => props.consumers.slice(0, MAX_RELATIONS))
 const moreConsumers = computed(() => Math.max(0, props.consumers.length - MAX_RELATIONS))
+const colocatedRows = computed(() => props.colocated.slice(0, MAX_RELATIONS))
+const moreColocated = computed(() => Math.max(0, props.colocated.length - MAX_RELATIONS))
 
 const stats = computed(() => {
   if (props.node.kind !== 'api') return ''
@@ -292,12 +300,33 @@ const showStats = computed(() => stats.value !== '')
       </div>
     </div>
     <div
+      v-if="colocatedRows.length"
+      class="mt-1.5 border-t border-border-1 pt-1.5"
+    >
+      <div class="pb-0.5 text-micro font-medium uppercase tracking-wider text-text-4">
+        Also at this URL
+      </div>
+      <div
+        v-for="name in colocatedRows"
+        :key="`colocated:${name}`"
+        class="truncate py-px text-micro text-text-2"
+      >
+        {{ name }}
+      </div>
+      <div
+        v-if="moreColocated"
+        class="pt-px font-mono text-micro text-text-4"
+      >
+        +{{ moreColocated }} more
+      </div>
+    </div>
+    <div
       v-if="providerRows.length || consumerRows.length"
       class="mt-1.5 border-t border-border-1 pt-1.5"
     >
       <template v-if="providerRows.length">
         <div class="pb-0.5 text-micro font-medium uppercase tracking-wider text-text-4">
-          Provided by
+          {{ node.kind === 'node' ? 'Subscribed by' : 'Provided by' }}
         </div>
         <div
           v-for="name in providerRows"
@@ -323,7 +352,7 @@ const showStats = computed(() => stats.value !== '')
           class="pb-0.5 text-micro font-medium uppercase tracking-wider text-text-4"
           :class="providerRows.length ? 'mt-1' : ''"
         >
-          Consumed by
+          {{ node.kind === 'node' ? 'Subscribes to' : 'Consumed by' }}
         </div>
         <div
           v-for="name in consumerRows"
